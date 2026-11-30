@@ -1,0 +1,239 @@
+---
+title: "Soda and Tooth Decay in Kids and Teens"
+subtitle: "BIOL 3100 Final Project"
+author: "Hunter Fulton"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    code_folding: hide
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center")
+library(tidyverse)
+library(plotly)
+library(knitr)
+
+theme_set(theme_minimal(base_size = 13))
+decay_colors = c("No decay" = "#4C9BE8", "Decay" = "#E8634C")
+```
+
+```{r load-data}
+dental = read.csv("nhanes_soda_decay_clean.csv") %>%
+  mutate(decay_status = factor(ifelse(decay == 1, "Decay", "No decay"),
+                               levels = c("No decay", "Decay")),
+         soda_group = case_when(soda_per_day == 0 ~ "None",
+                                soda_per_day <= 0.5 ~ "Up to 1 every 2 days",
+                                soda_per_day <= 1 ~ "Up to 1 per day",
+                                TRUE ~ "More than 1 per day"),
+         soda_group = factor(soda_group, levels = c("None", "Up to 1 every 2 days",
+                                                    "Up to 1 per day", "More than 1 per day")))
+```
+
+---
+
+## Importance
+
+Tooth decay (cavities) is the **most common chronic disease in children** in the United States. It causes pain, missed school, and trouble eating and sleeping, and a cavity that goes untreated can lead to infection and tooth loss. The good news is that it's almost completely preventable, which is exactly why figuring out *what drives it* matters.
+
+As a pre-dental student, I'm interested in how everyday habits show up in the mouth. One of the habits dentists warn about the most is drinking sugary soda. Here's why:
+
+```{r diagram, fig.width=9, fig.height=2.2}
+steps = tibble(x = 1:4,
+               label = c("Sugary soda\nwashes over teeth",
+                         "Mouth bacteria\nfeed on the sugar",
+                         "Bacteria release\nacid",
+                         "Acid dissolves\nenamel = decay"))
+
+ggplot(steps, aes(x = x, y = 1)) +
+  geom_segment(data = steps[1:3, ], aes(x = x + 0.36, xend = x + 0.64, y = 1, yend = 1),
+               arrow = arrow(length = unit(0.25, "cm")), linewidth = 1, color = "grey40") +
+  geom_label(aes(label = label), size = 4, fill = c("#FDE7C8", "#E3F1DC", "#FFF3B0", "#F8D3CC"),
+             label.padding = unit(0.6, "lines"), label.size = 0) +
+  xlim(0.5, 4.5) +
+  theme_void()
+```
+
+Soda is a double hit: it has a lot of sugar for bacteria to eat, **and** it's acidic on its own. Sipping it throughout the day keeps teeth bathed in sugar and acid over and over again.
+
+## Question
+
+> **Do kids and teens who drink more regular (sugary) soda have more tooth decay?**
+
+I expect a **positive relationship**: the more soda someone drinks, the more likely they are to have tooth decay.
+
+## The Data
+
+I used real data from the CDC's **National Health and Nutrition Examination Survey (NHANES), 2009–2010**. NHANES is a nationwide study where thousands of Americans answer health questionnaires *and* get a physical exam, including a dental exam by a trained dentist. I combined two of its files:
+
+```{r data-table}
+tibble(`NHANES file` = c("Dietary Screener Questionnaire (DTQ_F)", "Oral Health Dentition Exam (OHXDEN_F)"),
+       `What it measured` = c("\"During the past month, how often did you drink regular soda or pop that contains sugar? Do not include diet soda.\"",
+                              "Whether a dentist found tooth decay (yes / no)"),
+       `How I used it` = c("Converted each answer (per day, week, or month) into sodas per day",
+                           "Coded as 1 = decay, 0 = no decay")) %>%
+  kable()
+```
+
+The two files were matched up person-by-person using each participant's ID number. The dental decay exam was only given to people **ages 3–19**, so this project is about **kids and teens**. After removing "refused" and "don't know" answers, my final dataset has **`r format(nrow(dental), big.mark = ",")` kids and teens**.
+
+*(The full cleaning code is in my course repository under `Final_Project/final_project_exploration.R`.)*
+
+## Data Exploration
+
+### Soda Intake
+
+*Tip: the plots on this page are interactive. Hover over them to see exact values, and drag to zoom in.*
+
+```{r soda-hist, fig.width=8, fig.height=4}
+p1 = ggplot(dental, aes(x = soda_per_day)) +
+  geom_histogram(binwidth = 0.25, fill = "#4C9BE8", color = "white") +
+  coord_cartesian(xlim = c(0, 5)) +
+  labs(x = "Sodas per day", y = "Number of kids and teens")
+
+ggplotly(p1)
+```
+
+Most kids drink soda only occasionally. About **`r round(mean(dental$soda_per_day == 0) * 100)`%** didn't drink any regular soda in the past month, and the typical (median) kid drank about one soda a week. But there's a long tail: about **`r round(mean(dental$soda_per_day >= 1) * 100)`%** drink at least one soda **every day**, and a few drink 4 or more a day.
+
+### Tooth Decay
+
+```{r decay-count}
+dental %>%
+  count(decay_status) %>%
+  mutate(Percent = paste0(round(n / sum(n) * 100, 1), "%")) %>%
+  rename(`Decay status` = decay_status, `Number of kids` = n) %>%
+  kable()
+```
+
+About **1 in 6** kids and teens in this sample had tooth decay at the time of their exam.
+
+### Decay by Soda Intake
+
+To compare, I split everyone into four groups based on how much soda they drink and calculated what percent of each group had decay.
+
+```{r group-bar, fig.width=8, fig.height=4.5}
+group_summary = dental %>%
+  group_by(soda_group) %>%
+  summarize(n = n(),
+            percent_decay = mean(decay) * 100)
+
+p2 = ggplot(group_summary, aes(x = soda_group, y = percent_decay,
+                               text = paste0(soda_group, "<br>",
+                                             round(percent_decay, 1), "% with decay<br>",
+                                             "n = ", n))) +
+  geom_col(fill = c("#9EC9F2", "#6FB0EC", "#E89A8C", "#E8634C")) +
+  labs(x = "Soda intake", y = "Percent with tooth decay")
+
+ggplotly(p2, tooltip = "text")
+```
+
+```{r group-table}
+group_summary %>%
+  mutate(percent_decay = paste0(round(percent_decay, 1), "%")) %>%
+  rename(`Soda intake` = soda_group, `Number of kids` = n, `Percent with decay` = percent_decay) %>%
+  kable()
+```
+
+This is the main pattern of the project. Kids who drink **no soda** and kids who drink it **only occasionally** have almost the same decay rate (about 15–16%). But once soda becomes close to a **daily habit**, the decay rate jumps to **23–26%**.
+
+## Statistical Analysis
+
+### Chi-Square Test
+
+A chi-square test checks whether the percent with decay is really different across the four soda groups, or whether differences that big could just happen by chance.
+
+```{r chisq}
+chi = chisq.test(table(dental$soda_group, dental$decay_status))
+chi
+```
+
+The p-value is **`r format(signif(chi$p.value, 2), scientific = TRUE)`**, which is far below 0.05. The decay rate really does differ between soda groups.
+
+### Logistic Regression
+
+Because decay is a **yes/no** outcome, I used **logistic regression**, which predicts the *probability* of decay. I compared three models:
+
+- **Model 0:** no predictors (everyone has the same chance of decay)
+- **Model 1:** decay depends on **sodas per day** (a smooth, steady increase)
+- **Model 2:** decay depends on **soda group** (each group can have its own decay rate)
+
+```{r models}
+mod0 = glm(decay ~ 1, data = dental, family = binomial)
+mod1 = glm(decay ~ soda_per_day, data = dental, family = binomial)
+mod2 = glm(decay ~ soda_group, data = dental, family = binomial)
+
+tibble(Model = c("Model 0: no predictors", "Model 1: sodas per day", "Model 2: soda group"),
+       AIC = round(c(AIC(mod0), AIC(mod1), AIC(mod2)), 1)) %>%
+  kable()
+```
+
+AIC measures how well a model fits while penalizing extra complexity; **lower is better**. Both soda models beat the "no predictor" model, so soda clearly helps explain decay. **Model 2 (soda group) fits best**, which matches what the bar chart showed: the risk doesn't go up evenly, it jumps once soda becomes a daily habit.
+
+### Odds Ratios
+
+```{r odds-ratios}
+mod1_or = exp(coef(mod1))["soda_per_day"]
+mod1_p = summary(mod1)$coefficients["soda_per_day", "Pr(>|z|)"]
+
+mod2 %>%
+  broom::tidy() %>%
+  filter(term != "(Intercept)") %>%
+  mutate(`Compared to no soda` = str_remove(term, "soda_group"),
+         `Odds ratio` = round(exp(estimate), 2),
+         `p-value` = signif(p.value, 2)) %>%
+  select(`Compared to no soda`, `Odds ratio`, `p-value`) %>%
+  kable()
+```
+
+An **odds ratio** tells you how many times higher the odds of decay are compared to kids who drink no soda (1 = no difference):
+
+- **Up to 1 soda every 2 days:** odds ratio about 1.1, and **not significant**. Occasional soda doesn't make a detectable difference.
+- **Up to 1 soda per day:** odds of decay about **1.75 times higher**.
+- **More than 1 soda per day:** odds of decay about **2 times higher**.
+
+Looking at it as a steady trend instead (Model 1), every extra soda per day raises the odds of decay by about **`r round((mod1_or - 1) * 100)`%** (p = `r format(signif(mod1_p, 2), scientific = TRUE)`).
+
+### Predicted Probability of Decay
+
+```{r prediction, fig.width=8, fig.height=4.5}
+pred_grid = tibble(soda_per_day = seq(0, 5, by = 0.1))
+pred = predict(mod1, pred_grid, type = "link", se.fit = TRUE)
+pred_grid = pred_grid %>%
+  mutate(prob = plogis(pred$fit) * 100,
+         lower = plogis(pred$fit - 1.96 * pred$se.fit) * 100,
+         upper = plogis(pred$fit + 1.96 * pred$se.fit) * 100)
+
+p3 = ggplot(pred_grid, aes(x = soda_per_day, y = prob)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "#E8634C", alpha = 0.2) +
+  geom_line(color = "#E8634C", linewidth = 1.2) +
+  labs(x = "Sodas per day", y = "Predicted chance of decay (%)")
+
+ggplotly(p3)
+```
+
+The model predicts that a kid who drinks no soda has about a **`r round(pred_grid$prob[pred_grid$soda_per_day == 0])`%** chance of having decay, which rises to about **`r round(pred_grid$prob[pred_grid$soda_per_day == 2])`%** at 2 sodas a day and **`r round(pred_grid$prob[pred_grid$soda_per_day == 3])`%** at 3 sodas a day. The shaded band shows the 95% confidence interval; it gets wider at high soda amounts because few kids drink that much.
+
+## Conclusions
+
+- **Yes, more soda goes with more tooth decay** in American kids and teens. The relationship is statistically significant in every test I ran.
+- **The daily habit is what matters.** Kids who drink soda only occasionally have about the same decay rate as kids who drink none. Kids who drink soda **about every day** have roughly **1.75–2 times the odds** of decay.
+- **Why this matters for dentistry:** this supports focusing advice on *how often* kids drink soda, not just whether they ever do. Cutting a daily soda down to an occasional one could make a real difference.
+
+### Limitations
+
+- **Correlation, not causation.** Kids who drink a lot of soda may also have other habits (like eating more candy, brushing less, or seeing a dentist less often) that also cause decay. This data can't separate those out.
+- **Self-reported soda intake.** People don't always remember or report accurately how much they drink.
+- **Yes/no decay.** The exam recorded whether *any* decay was present, not how many cavities, so this can't show whether more soda means *more* cavities.
+- **Age not included.** Older kids have had more years to build up decay and might also drink more soda. A next step would be to add age from the NHANES demographics file.
+
+## New Skill: plotly
+
+For the "teach yourself something new" part of this project, I learned the **`plotly`** package. The function `ggplotly()` takes a normal ggplot and turns it into an interactive web graphic where you can **hover** for exact values, **zoom**, and **pan**. I also used a custom `text` tooltip on the bar chart so hovering shows the group name, percent with decay, and sample size together. I also learned to use **R Markdown's code folding and floating table of contents** to make the report cleaner: the code is still all there, but hidden behind the **Code** buttons on the right.
+
+## Data Source
+
+Centers for Disease Control and Prevention (CDC), National Center for Health Statistics. *National Health and Nutrition Examination Survey Data, 2009–2010.* Files DTQ_F (Dietary Screener Questionnaire) and OHXDEN_F (Oral Health – Dentition). https://wwwn.cdc.gov/nchs/nhanes/
